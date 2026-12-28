@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="-1">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Moonlight</title>
+  <link rel="stylesheet" href="static/css/roboto.css">
+  <link rel="stylesheet" href="static/css/material-icons.css">
+  <link rel="stylesheet" href="static/css/style.css">
+  <script type="text/javascript" src="platform.js"></script>
+</head>
+<body data-name="moonlight-chrome" data-tools="emscripten" data-configs="Debug Release" data-path="{tc}/{config}">
+  <div class="app-shell">
+    <header id="main-navigation" class="tv-header">
+      <div class="tv-header-left">
+        <button id="backIcon" class="icon-btn" type="button" style="display:none" aria-label="Wstecz">
+          <i class="material-icons">arrow_back</i>
+        </button>
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span class="brand-text">MOON<span>LIGHT</span></span>
+        </div>
+        <div id="headerHostBadge" class="host-badge" style="display:none">
+          <span id="headerHostDot" class="status-dot"></span>
+          <span id="headerHostName"></span>
+          <span class="badge-sep">&bull;</span>
+          <span id="headerStreamSummary"></span>
+        </div>
+      </div>
+      <nav class="tv-nav">
+        <button id="quitCurrentApp" class="nav-pill nav-pill--danger" type="button" style="display:none" aria-label="Zamknij grę">
+          <i class="material-icons">stop_circle</i>
+          <span id="quitCurrentAppLabel">Zamknij grę</span>
+        </button>
+        <button id="refreshAppsBtn" class="nav-pill" type="button" style="display:none" aria-label="Odśwież bibliotekę">
+          <i class="material-icons">refresh</i>
+          <span>Odśwież</span>
+        </button>
+        <button id="openSettingsBtn" class="nav-pill" type="button" aria-label="Ustawienia">
+          <i class="material-icons">settings</i>
+          <span>Ustawienia</span>
+        </button>
+      </nav>
+    </header>
+
+    <main id="main-content" class="tv-main">
+      <!-- VIEW 1: Game Gallery (Default when paired host exists) -->
+      <section id="apps-page" class="page-view" style="display:none">
+        <div class="section-header">
+          <div class="section-header-left">
+            <h1 id="appsPageTitle" class="section-title">Biblioteka gier</h1>
+            <div id="appsCountBadge" class="section-meta"></div>
+          </div>
+          <div class="section-hints">
+            <span>OK uruchom</span>
+            <span class="hint-sep">&bull;</span>
+            <span>&#9650; pasek / ustawienia</span>
+            <span class="hint-sep">&bull;</span>
+            <span>WSTECZ wyjdź</span>
+          </div>
+        </div>
+        <div id="runningBanner" class="running-banner" style="display:none">
+          <span class="running-banner-dot"></span>
+          <div class="running-banner-body">
+            <div id="runningBannerTitle" class="running-banner-title"></div>
+            <div class="running-banner-sub">Wybierz uruchomioną grę, aby wznowić lub użyj „Zamknij grę” na górnym pasku.</div>
+          </div>
+        </div>
+        <div id="game-grid" class="game-grid"></div>
+      </section>
+
+      <!-- VIEW 2: Hosts View -->
+      <section id="hosts-page" class="page-view" style="display:none">
+        <div class="section-header">
+          <div class="section-header-left">
+            <h1 class="section-title">Serwery</h1>
+            <div id="hostsCountBadge" class="section-meta">Wybierz serwer lub skonfiguruj połączenie</div>
+          </div>
+        </div>
+        <div id="host-grid" class="host-grid">
+          <div class="host-card add-host-card" id="addHostCell" role="button" tabindex="0" aria-label="Dodaj serwer">
+            <div class="host-card-icon"><i class="material-icons">add_circle_outline</i></div>
+            <div class="host-card-name">Dodaj serwer</div>
+            <div class="host-card-sub">Wpisz adres IP</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: Dedicated Settings Page -->
+      <section id="settings-page" class="page-view" style="display:none">
+        <div class="section-header">
+          <div class="section-header-left">
+            <h1 class="section-title">Ustawienia</h1>
+            <div class="section-meta">&#9664; &#9654; zmień wartość &nbsp;&bull;&nbsp; OK zatwierdź &nbsp;&bull;&nbsp; WSTECZ wróć</div>
+          </div>
+        </div>
+        <div class="settings-columns">
+          <div class="settings-card">
+            <h2 class="settings-card-title"><i class="material-icons">tune</i>Obraz i strumień</h2>
+
+            <div class="setting-row" id="settingResolution" data-setting="resolution" tabindex="0">
+              <div class="setting-info">
+                <div class="setting-label">Rozdzielczość</div>
+                <div class="setting-desc">Na Tizen 5.5 zalecane 1080p lub 4K z HEVC</div>
+              </div>
+              <div class="value-stepper">
+                <span class="stepper-arrow">&lsaquo;</span>
+                <span class="stepper-value" id="valResolution">1080p</span>
+                <span class="stepper-arrow">&rsaquo;</span>
+              </div>
+            </div>
+
+            <div class="setting-row" id="settingFramerate" data-setting="frameRate" tabindex="0">
+              <div class="setting-info">
+                <div class="setting-label">Płynność (FPS)</div>
+                <div class="setting-desc">Docelowa liczba klatek na sekundę</div>
+              </div>
+              <div class="value-stepper">
+                <span class="stepper-arrow">&lsaquo;</span>
+                <span class="stepper-value" id="valFramerate">60 FPS</span>
+                <span class="stepper-arrow">&rsaquo;</span>
+              </div>
+            </div>
+
+            <div class="setting-row" id="settingCodec" data-setting="codecVideo" tabindex="0">
+              <div class="setting-info">
+                <div class="setting-label">Kodek wideo</div>
+                <div class="setting-desc">Po zmianie kodeka zrestartuj aplikację Moonlight</div>
+              </div>
+              <div class="value-stepper">
+                <span class="stepper-arrow">&lsaquo;</span>
+                <span class="stepper-value" id="valCodec">HEVC</span>
+                <span class="stepper-arrow">&rsaquo;</span>
+              </div>
+            </div>
+
+            <div class="setting-row" id="settingBitrate" data-setting="bitrate" tabindex="0">
+              <div class="setting-info">
+                <div class="setting-label">Bitrate wideo</div>
+                <div class="setting-desc">Port Ethernet TV to 100 Mb/s (bezpiecznie do 45–50 Mbps)</div>
+              </div>
+              <div class="bitrate-control">
+                <div class="bitrate-bar">
+                  <div class="bitrate-bar-fill" id="bitrateBarFill" style="width:20%"></div>
+                </div>
+                <span class="bitrate-value" id="valBitrate">20 Mbps</span>
+              </div>
+            </div>
+
+            <div class="setting-row" id="settingFramePacing" data-setting="framePacing" tabindex="0">
+              <div class="setting-info">
+                <div class="setting-label">Wyrównywanie klatek (Frame pacing)</div>
+                <div class="setting-desc">Równiejsze wyświetlanie klatek kosztem lekkiego opóźnienia</div>
+              </div>
+              <div class="toggle-pill is-on" id="valFramePacing"><span class="toggle-knob"></span></div>
+            </div>
+
+            <div class="setting-row" id="settingAudioSync" data-setting="audioSync" tabindex="0">
+              <div class="setting-info">
+                <div class="setting-label">Synchronizacja dźwięku</div>
+                <div class="setting-desc">Dopasowanie audio do strumienia wideo</div>
+              </div>
+              <div class="toggle-pill is-on" id="valAudioSync"><span class="toggle-knob"></span></div>
+            </div>
+
+            <div class="setting-row" id="settingHdr" data-setting="HDR" tabindex="0">
+              <div class="setting-info">
+                <div class="setting-label">HDR</div>
+                <div class="setting-desc">Wymaga kodeka 10-bit (HEVC Main10)</div>
+              </div>
+              <div class="toggle-pill" id="valHdr"><span class="toggle-knob"></span></div>
+            </div>
+
+            <div class="setting-row" id="settingRemoteAudio" data-setting="remoteAudio" tabindex="0">
+              <div class="setting-info">
+                <div class="setting-label">Dźwięk także na serwerze</div>
+                <div class="setting-desc">Odtwarzaj audio równocześnie na hoście</div>
+              </div>
+              <div class="toggle-pill" id="valRemoteAudio"><span class="toggle-knob"></span></div>
+            </div>
+
+            <div class="setting-row" id="settingOptimize" data-setting="optimize" tabindex="0">
+              <div class="setting-info">
+                <div class="setting-label">Optymalizacja gier</div>
+                <div class="setting-desc">Pozwól serwerowi dopasować ustawienia gry</div>
+              </div>
+              <div class="toggle-pill is-on" id="valOptimize"><span class="toggle-knob"></span></div>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <h2 class="settings-card-title"><i class="material-icons">dns</i>Serwer i urządzenie</h2>
+
+            <div id="settingsHostInfo" class="host-summary-box">
+              <div class="host-summary-title">Brak wybranego serwera</div>
+              <div class="host-summary-sub">Dodaj serwer, aby rozpocząć streaming</div>
+            </div>
+
+            <div class="settings-actions">
+              <button type="button" class="setting-action-btn" id="settingManageHosts">
+                <i class="material-icons">swap_horiz</i>
+                <span>Lista serwerów / przełącz hosta</span>
+              </button>
+              <button type="button" class="setting-action-btn" id="settingAddHost">
+                <i class="material-icons">add_circle_outline</i>
+                <span>Dodaj nowy serwer</span>
+              </button>
+              <button type="button" class="setting-action-btn" id="settingRefreshBoxArt">
+                <i class="material-icons">image</i>
+                <span>Odśwież okładki gier</span>
+              </button>
+              <button type="button" class="setting-action-btn" id="settingWakeHost">
+                <i class="material-icons">power_settings_new</i>
+                <span>Wybudź serwer (WOL)</span>
+              </button>
+              <button type="button" class="setting-action-btn setting-action-btn--danger" id="settingRemoveHost">
+                <i class="material-icons">delete_outline</i>
+                <span>Usuń bieżący serwer</span>
+              </button>
+              <button type="button" class="setting-action-btn setting-action-btn--primary" id="settingBackToApps">
+                <i class="material-icons">grid_view</i>
+                <span>Wróć do galerii gier</span>
+              </button>
+            </div>
+
+            <div id="modelCodePlaceholder" class="device-info"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- WASM & Overlays (preserved IDs) -->
+      <div id="listener"></div>
+      <div id="loadingSpinner" class="overlay-spinner">
+        <div class="spinner-ring"></div>
+        <h5 id="loadingMessage">Łączenie...</h5>
+      </div>
+      <div id="naclSpinner" class="overlay-spinner">
+        <div class="spinner-ring"></div>
+        <h5 id="naclSpinnerMessage">Uruchamianie Moonlight...</h5>
+      </div>
+    </main>
+  </div>
+
+  <!-- Dialogs (clean unique IDs, left-to-right button order matching navigation.js) -->
+  <dialog id="pairingDialog" class="tv-dialog">
+    <h3 class="tv-dialog-title">Parowanie z serwerem</h3>
+    <div class="tv-dialog-content">
+      <p id="pairingDialogText">Wpisz poniższy kod PIN na serwerze.</p>
+    </div>
+    <div class="tv-dialog-actions">
+      <button type="button" class="btn-secondary" id="cancelPairingDialog">Anuluj</button>
+    </div>
+  </dialog>
+
+  <dialog id="restartMoonlightDialog" class="tv-dialog">
+    <h3 class="tv-dialog-title">Zrestartuj Moonlight</h3>
+    <div class="tv-dialog-content">
+      <p id="restartMoonlightDialogText">Po zmianie kodeka wideo należy całkowicie zamknąć i ponownie uruchomić aplikację Moonlight na TV, aby dekoder załadował nowy format.</p>
+    </div>
+    <div class="tv-dialog-actions">
+      <button type="button" class="btn-primary" id="pressOK">OK</button>
+    </div>
+  </dialog>
+
+  <dialog id="terminateMoonlightDialog" class="tv-dialog">
+    <h3 class="tv-dialog-title">Zamknąć Moonlight?</h3>
+    <div class="tv-dialog-content">
+      <p id="terminateMoonlightDialogText">Czy na pewno chcesz wyjść z aplikacji Moonlight?</p>
+    </div>
+    <div class="tv-dialog-actions">
+      <button type="button" class="btn-secondary" id="cancelTerminateMoonlight">Anuluj</button>
+      <button type="button" class="btn-danger" id="exitTerminateMoonlight">Wyjdź</button>
+    </div>
+  </dialog>
+
+  <dialog id="quitAppDialog" class="tv-dialog">
+    <h3 class="tv-dialog-title" id="quitAppDialogTitle">Zamknąć grę?</h3>
+    <div class="tv-dialog-content">
+      <p id="quitAppDialogText">Czy na pewno chcesz zamknąć uruchomioną grę na serwerze?</p>
+    </div>
+    <div class="tv-dialog-actions">
+      <button type="button" class="btn-secondary" id="cancelQuitApp">Anuluj</button>
+      <button type="button" class="btn-danger" id="continueQuitApp">Zamknij grę</button>
+    </div>
+  </dialog>
+
+  <dialog id="deleteHostDialog" class="tv-dialog">
+    <h3 class="tv-dialog-title">Usuń serwer</h3>
+    <div class="tv-dialog-content">
+      <p id="deleteHostDialogText">Czy na pewno chcesz usunąć ten serwer z listy?</p>
+    </div>
+    <div class="tv-dialog-actions">
+      <button type="button" class="btn-secondary" id="cancelDeleteHost">Anuluj</button>
+      <button type="button" class="btn-danger" id="continueDeleteHost">Usuń</button>
+    </div>
+  </dialog>
+
+  <dialog id="addHostDialog" class="tv-dialog">
+    <h3 class="tv-dialog-title">Dodaj serwer</h3>
+    <div class="tv-dialog-content">
+      <label class="manual-toggle-row" for="manualInputToggle">
+        <input type="checkbox" id="manualInputToggle" onchange="toggleManualInput()">
+        <span>Wpisz adres ręcznie (lub użyj klawiszy ▲▼)</span>
+      </label>
+      <div id="manualInput" style="display:none">
+        <input type="text" id="manualIPAddress" class="tv-text-input" placeholder="np. 10.0.0.206" value="10.0.0.206">
+      </div>
+      <div id="ipOctetsRow" class="ip-octets-row">
+        <select id="ipPart1" name="ipPart1" class="ip-select" tabindex="-1"></select>
+        <span class="ip-dot">.</span>
+        <select id="ipPart2" name="ipPart2" class="ip-select" tabindex="-1"></select>
+        <span class="ip-dot">.</span>
+        <select id="ipPart3" name="ipPart3" class="ip-select" tabindex="-1"></select>
+        <span class="ip-dot">.</span>
+        <select id="ipPart4" name="ipPart4" class="ip-select" tabindex="-1"></select>
+      </div>
+    </div>
+    <div class="tv-dialog-actions">
+      <button type="button" class="btn-secondary" id="cancelAddHost">Anuluj</button>
+      <button type="button" class="btn-primary" id="continueAddHost">Połącz</button>
+    </div>
+  </dialog>
+
+  <div id="snackbar" class="tv-toast">
+    <div class="tv-toast-text"></div>
+  </div>
+
+  <video id="nacl_module" autoplay tabindex="-1"></video>
+
+  <script>
+    var ipParts = [
+      { element: 'ipPart1', selectedValue: 10 },
+      { element: 'ipPart2', selectedValue: 0 },
+      { element: 'ipPart3', selectedValue: 0 },
+      { element: 'ipPart4', selectedValue: 206 }
+    ];
+
+    ipParts.forEach(function(ipPart) {
+      var element = document.getElementById(ipPart.element);
+      populateSelect(element, 0, 255, ipPart.selectedValue);
+    });
+
+    function toggleManualInput() {
+      var manualInputToggle = document.getElementById('manualInputToggle');
+      var manualInputDiv = document.getElementById('manualInput');
+      var octetsRow = document.getElementById('ipOctetsRow');
+      if (manualInputToggle.checked) {
+        manualInputDiv.style.display = 'block';
+        octetsRow.style.display = 'none';
+      } else {
+        manualInputDiv.style.display = 'none';
+        octetsRow.style.display = 'flex';
+      }
+    }
+
+    function populateSelect(element, start, end, selectedValue) {
+      for (var i = start; i <= end; i++) {
+        var option = document.createElement('option');
+        option.value = i;
+        option.text = i;
+        if (i === selectedValue) {
+          option.selected = true;
+        }
+        element.appendChild(option);
+      }
+    }
+  </script>
+
+  <script src="static/js/jquery-2.2.0.min.js"></script>
+  <script type="text/javascript" src="platform/messages.js"></script>
+  <script type="text/javascript" src="platform/common.js"></script>
+  <script type="text/javascript" src="platform/gamepad.js"></script>
+  <script type="text/javascript" src="platform/index.js"></script>
+  <script type="text/javascript" src="platform/navigation.js"></script>
+  <script type="text/javascript" src="platform/remote_controller.js"></script>
+  <script type="text/javascript" src="static/js/utils.js"></script>
+  <script type="text/javascript" src="static/js/mdns-browser/dns.js"></script>
+  <script type="text/javascript" src="static/js/mdns-browser/main.js"></script>
+</body>
+</html>

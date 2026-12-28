@@ -1,0 +1,101 @@
+name: Build Moonlight Custom WGT
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/oneliberty/moonlight-chrome-tizen:samsung_wasm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build and sign Moonlight-Custom.wgt
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/custom" \
+            "${IMAGE}" bash -c '
+              set -euo pipefail
+
+              echo "--- Step 1: Unpack base Moonlight.wgt ---"
+              rm -rf /tmp/widget
+              mkdir -p /tmp/widget
+              unzip -q /home/moonlight/Moonlight.wgt -d /tmp/widget
+
+              echo "--- Step 2: Remove old signatures & overlay custom UI ---"
+              rm -f /tmp/widget/author-signature.xml /tmp/widget/signature1.xml
+              cp -f /custom/index.html /tmp/widget/index.html
+              cp -f /custom/static/css/style.css /tmp/widget/static/css/style.css
+              cp -f /custom/static/js/utils.js /tmp/widget/static/js/utils.js
+              cp -f /custom/platform/*.js /tmp/widget/platform/
+
+              echo "--- Step 3: Syntax check (node --check) ---"
+              for f in /custom/static/js/*.js /custom/platform/*.js; do
+                echo "Checking $f"
+                node --check "$f"
+              done
+
+              echo "--- Step 4: Check forbidden ES2020 tokens (?. and ??) ---"
+              if grep -rnE "\?\.|\?\?" /custom/static/js/*.js /custom/platform/*.js; then
+                echo "ERROR: Found ES2020 token incompatible with Tizen 5.5 Chromium 69!"
+                exit 1
+              fi
+              echo "ES2017 token check OK."
+
+              echo "--- Step 5: Package & sign with Tizen CLI ---"
+              sed -i "s|/home/moonlight/tizen-studio-data/keystore/author/Moonlight.pwd||" /home/moonlight/tizen-studio-data/profile/profiles.xml
+              sed -i "s|/home/moonlight/tizen-studio-data/tools/certificate-generator/certificates/distributor/tizen-distributor-signer.pwd|tizenpkcs12passfordsigner|" /home/moonlight/tizen-studio-data/profile/profiles.xml
+              expect -c "
+                set timeout -1
+                spawn tizen package -t wgt -- /tmp/widget
+                expect \"Author password:\"
+                send -- \"1234\r\"
+                expect {
+                  \"Yes: (Y), No: (N) ?\" { send -- \"N\r\"; exp_continue }
+                  eof
+                }
+              "
+
+              OUT_WGT=$(find /tmp/widget -maxdepth 1 -name "*.wgt" | head -n 1)
+              if [ -z "$OUT_WGT" ] || [ ! -s "$OUT_WGT" ]; then
+                echo "ERROR: Packaged WGT not found!"
+                exit 1
+              fi
+              cp -f "$OUT_WGT" /custom/Moonlight-Custom.wgt
+              chmod 644 /custom/Moonlight-Custom.wgt
+              echo "Packaged OK:"
+              ls -lh /custom/Moonlight-Custom.wgt
+            '
+          sha256sum Moonlight-Custom.wgt > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload WGT artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Moonlight-Custom-wgt
+          path: |
+            Moonlight-Custom.wgt
+            SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" Moonlight-Custom.wgt SHA256SUMS.txt --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" Moonlight-Custom.wgt SHA256SUMS.txt \
+              --title "Moonlight Tizen Custom UI ${GITHUB_REF_NAME}" \
+              --generate-notes
+          fi
