@@ -22,8 +22,11 @@ jobs:
 
       - name: Build and sign Moonlight-Custom.wgt
         run: |
+          mkdir -p "${RUNNER_TEMP}/out"
+          chmod 777 "${RUNNER_TEMP}/out"
           docker run --rm \
-            -v "${{ github.workspace }}:/custom" \
+            -v "${{ github.workspace }}:/custom:ro" \
+            -v "${RUNNER_TEMP}/out:/out" \
             "${IMAGE}" bash -c '
               set -euo pipefail
 
@@ -71,11 +74,12 @@ jobs:
                 echo "ERROR: Packaged WGT not found!"
                 exit 1
               fi
-              cp -f "$OUT_WGT" /custom/Moonlight-Custom.wgt
-              chmod 644 /custom/Moonlight-Custom.wgt
+              cp -f "$OUT_WGT" /out/Moonlight-Custom.wgt
+              chmod 644 /out/Moonlight-Custom.wgt
               echo "Packaged OK:"
-              ls -lh /custom/Moonlight-Custom.wgt
+              ls -lh /out/Moonlight-Custom.wgt
             '
+          cp -f "${RUNNER_TEMP}/out/Moonlight-Custom.wgt" ./Moonlight-Custom.wgt
           sha256sum Moonlight-Custom.wgt > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
