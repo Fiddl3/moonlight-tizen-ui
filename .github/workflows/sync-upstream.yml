@@ -1,0 +1,153 @@
+name: Sync Upstream (OneLiberty Check & Verify)
+
+on:
+  schedule:
+    - cron: "30 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  sync-and-verify:
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/oneliberty/moonlight-chrome-tizen:samsung_wasm
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      WEBHOOK_URL: ${{ secrets.NOTIFY_WEBHOOK_URL }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check upstream commit SHA (OneLiberty/moonlight-chrome-tizen)
+        id: check
+        run: |
+          set -euo pipefail
+          NEW_SHA=$(curl -fsS "https://api.github.com/repos/OneLiberty/moonlight-chrome-tizen/commits/samsung_wasm" | python3 -c 'import sys,json; print(json.load(sys.stdin)["sha"])')
+          OLD_SHA=""
+          if [ -f .upstream-state ]; then
+            OLD_SHA=$(tr -d '[:space:]' < .upstream-state)
+          fi
+          echo "new_sha=${NEW_SHA}" >> "$GITHUB_OUTPUT"
+          echo "old_sha=${OLD_SHA}" >> "$GITHUB_OUTPUT"
+          if [ "$NEW_SHA" = "$OLD_SHA" ] && [ "${GITHUB_EVENT_NAME}" = "schedule" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "### Already synced with \`OneLiberty/moonlight-chrome-tizen\` (\`${NEW_SHA:0:7}\`)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "Checking upstream SHA ${NEW_SHA:0:7} (previous: ${OLD_SHA:-none})"
+          fi
+
+      - name: Build and verify Moonlight-Custom.wgt against upstream image
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/out"
+          chmod 777 "${RUNNER_TEMP}/out"
+          docker pull "${IMAGE}"
+          docker run --rm \
+            -v "${{ github.workspace }}:/custom:ro" \
+            -v "${RUNNER_TEMP}/out:/out" \
+            "${IMAGE}" bash -c '
+              set -euo pipefail
+              rm -rf /tmp/widget
+              mkdir -p /tmp/widget
+              unzip -q /home/moonlight/Moonlight.wgt -d /tmp/widget
+              rm -f /tmp/widget/author-signature.xml /tmp/widget/signature1.xml
+              cp -f /custom/index.html /tmp/widget/index.html
+              cp -f /custom/static/css/style.css /tmp/widget/static/css/style.css
+              cp -f /custom/static/js/utils.js /tmp/widget/static/js/utils.js
+              cp -f /custom/platform/*.js /tmp/widget/platform/
+              for f in /custom/static/js/*.js /custom/platform/*.js; do
+                node --check "$f"
+              done
+              if grep -rnE "\?\.|\?\?" /custom/static/js/*.js /custom/platform/*.js; then
+                echo "ERROR: Found ES2020 token incompatible with Tizen 5.5 Chromium 69!"
+                exit 1
+              fi
+              sed -i "s|/home/moonlight/tizen-studio-data/keystore/author/Moonlight.pwd||" /home/moonlight/tizen-studio-data/profile/profiles.xml
+              sed -i "s|/home/moonlight/tizen-studio-data/tools/certificate-generator/certificates/distributor/tizen-distributor-signer.pwd|tizenpkcs12passfordsigner|" /home/moonlight/tizen-studio-data/profile/profiles.xml
+              expect -c "
+                set timeout -1
+                spawn tizen package -t wgt -- /tmp/widget
+                expect \"Author password:\"
+                send -- \"1234\r\"
+                expect {
+                  \"Yes: (Y), No: (N) ?\" { send -- \"N\r\"; exp_continue }
+                  eof
+                }
+              "
+              OUT_WGT=$(find /tmp/widget -maxdepth 1 -name "*.wgt" | head -n 1)
+              test -n "$OUT_WGT" && test -s "$OUT_WGT"
+              cp -f "$OUT_WGT" /out/Moonlight-Custom.wgt
+              chmod 644 /out/Moonlight-Custom.wgt
+            '
+          cp -f "${RUNNER_TEMP}/out/Moonlight-Custom.wgt" ./Moonlight-Custom.wgt
+          sha256sum Moonlight-Custom.wgt > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload verified WGT artifact
+        if: steps.check.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Moonlight-Custom-wgt-sync
+          path: |
+            Moonlight-Custom.wgt
+            SHA256SUMS.txt
+
+      - name: Commit updated .upstream-state
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          NEW_SHA="${{ steps.check.outputs.new_sha }}"
+          OLD_SHA="${{ steps.check.outputs.old_sha }}"
+          if [ "$NEW_SHA" = "$OLD_SHA" ]; then
+            echo "Upstream SHA unchanged; skipping commit."
+            exit 0
+          fi
+          echo "$NEW_SHA" > .upstream-state
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .upstream-state
+          git commit -m "chore: sync upstream state to OneLiberty/moonlight-chrome-tizen@${NEW_SHA:0:7}"
+          git push origin main
+
+      - name: Notify failure via GitHub Issue
+        if: failure()
+        run: |
+          set -euo pipefail
+          NEW_SHA="${{ steps.check.outputs.new_sha }}"
+          gh label create upstream-sync --color D93F0B --description "Upstream auto-merge alerts" 2>/dev/null || true
+          BODY=$(cat <<EOF_BODY
+          @Fiddl3
+
+          Weryfikacja/pakowanie \`Moonlight-Custom.wgt\` względem upstream **\`OneLiberty/moonlight-chrome-tizen\`** (\`${NEW_SHA:-unknown}\`) nie powiodła się.
+
+          - **Logi GitHub Actions:** ${RUN_URL}
+          - **Upstream commit:** https://github.com/OneLiberty/moonlight-chrome-tizen/commit/${NEW_SHA:-samsung_wasm}
+          EOF_BODY
+          )
+          OPEN_ISSUE=$(gh issue list --state open --label upstream-sync --json number --jq '.[0].number // empty')
+          if [ -n "$OPEN_ISSUE" ]; then
+            gh issue comment "$OPEN_ISSUE" --body "$BODY"
+          else
+            gh issue create \
+              --title "[upstream-sync] Błąd weryfikacji z OneLiberty/moonlight-chrome-tizen (${NEW_SHA:0:7})" \
+              --label upstream-sync \
+              --body "$BODY"
+          fi
+
+      - name: Send optional webhook notification
+        if: failure() && env.WEBHOOK_URL != ''
+        run: |
+          set -euo pipefail
+          MSG="⚠️ [Fiddl3/moonlight-tizen-ui] Błąd weryfikacji z upstream OneLiberty/moonlight-chrome-tizen. Logi: ${RUN_URL}"
+          if [[ "$WEBHOOK_URL" == *"discord.com"* ]]; then
+            curl -fsS -H "Content-Type: application/json" -d "$(MSG="$MSG" python3 -c 'import json,os; print(json.dumps({"content": os.environ["MSG"]}))')" "$WEBHOOK_URL"
+          else
+            curl -fsS -H "Title: Moonlight Tizen upstream sync failed" -d "$MSG" "$WEBHOOK_URL"
+          fi
