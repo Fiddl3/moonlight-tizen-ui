@@ -27,7 +27,7 @@ jobs:
         id: check
         run: |
           set -euo pipefail
-          NEW_SHA=$(curl -fsS "https://api.github.com/repos/OneLiberty/moonlight-chrome-tizen/commits/samsung_wasm" | python3 -c 'import sys,json; print(json.load(sys.stdin)["sha"])')
+          NEW_SHA=$(gh api repos/OneLiberty/moonlight-chrome-tizen/commits/samsung_wasm --jq .sha)
           OLD_SHA=""
           if [ -f .upstream-state ]; then
             OLD_SHA=$(tr -d '[:space:]' < .upstream-state)
@@ -121,6 +121,8 @@ jobs:
         run: |
           set -euo pipefail
           NEW_SHA="${{ steps.check.outputs.new_sha }}"
+          SHA_SHORT="${NEW_SHA:0:7}"
+          SHA_SHORT="${SHA_SHORT:-unknown}"
           gh label create upstream-sync --color D93F0B --description "Upstream auto-merge alerts" 2>/dev/null || true
           BODY=$(cat <<EOF_BODY
           @Fiddl3
@@ -136,7 +138,7 @@ jobs:
             gh issue comment "$OPEN_ISSUE" --body "$BODY"
           else
             gh issue create \
-              --title "[upstream-sync] Błąd weryfikacji z OneLiberty/moonlight-chrome-tizen (${NEW_SHA:0:7})" \
+              --title "[upstream-sync] Błąd weryfikacji z OneLiberty/moonlight-chrome-tizen (${SHA_SHORT})" \
               --label upstream-sync \
               --body "$BODY"
           fi
